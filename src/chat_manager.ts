@@ -96,7 +96,9 @@ export class ChatManager {
                 console.warn('[IMSDK] 实时消息持久化失败，消息不会分发', {
                     channelId: (message.channel as any)?.channelID ?? null,
                     channelType: (message.channel as any)?.channelType ?? null,
-                    contentType: message.contentType,
+                    // Content is intentionally undecoded on this path, so the
+                    // captured raw type is the only safe source here.
+                    contentType: message.receivedContentType ?? null,
                     cmd: (message.content as any)?.cmd ?? null,
                     fromUid: (message as any).fromUID ?? null,
                     errorClass: error instanceof Error ? error.name : 'unknown',

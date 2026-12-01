@@ -10,7 +10,8 @@
     ".": {
       "types": "./lib/index.d.ts",
       "import": "./lib/wukongimjssdk.esm.js",
-      "require": "./lib/wukongimjssdk.cjs.js"
+      "require": "./lib/wukongimjssdk.cjs.js",
+      "default": "./lib/wukongimjssdk.esm.js"
     },
     "./package.json": "./package.json"
   },
