@@ -10,7 +10,8 @@ sdk.WKSDK.shared().receiptManager.timer.unref();
 const channel = new Channel('group-with-hyphens', 2);
 const response = (data, contentEpoch = '7') => ({ data, contentEpoch });
 function message(version = '0', text = 'original', seq = 100) {
-  return Object.assign(new Message(), { messageID: String(seq), messageSeq: seq,
+  // Link-U uses canonical uint64 decimal strings for every sequence.
+  return Object.assign(new Message(), { messageID: String(seq), messageSeq: String(seq),
     channel, content: new MessageText(text), contentVersion: version, timestamp: 123,
     fromUID: 'alice', clientMsgNo: `client-${seq}` });
 }
@@ -237,8 +238,8 @@ test('missing metadata is calibrated but a different displayed payload causes co
 test('editing a live message calibrates its exact inclusive range in the newer direction', async t => {
   const f = fixture(t);
   f.provider.syncMessagesCallback = async (_, opts) => {
-    assert.equal(opts.startMessageSeq, 100);
-    assert.equal(opts.endMessageSeq, 101);
+    assert.equal(opts.startMessageSeq, '100');
+    assert.equal(opts.endMessageSeq, '101');
     assert.equal(opts.pullMode, sdk.PullMode.Up);
     assert.equal(opts.limit, 1);
     return response([message()]);

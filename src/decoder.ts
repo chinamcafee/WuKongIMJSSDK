@@ -1,3 +1,4 @@
+import { decodeUtf8Bytes } from './receivedPayload';
 import BigNumber from 'bignumber.js';
 
 export default class Decoder {
@@ -7,12 +8,24 @@ export default class Decoder {
     this.data = data;
   }
 
+  get remaining(): number {
+    return this.data.length - this.offset;
+  }
+
+  private ensureAvailable(length: number, field = "field") {
+    if (!Number.isInteger(length) || length < 0 || this.remaining < length) {
+      throw new Error(`WKProto truncated ${field}: need ${length} byte(s), have ${this.remaining}`);
+    }
+  }
+
   readByte(): number {
+    this.ensureAvailable(1, "byte");
     const d = this.data[this.offset];
     this.offset++;
     return d;
   }
   readNum(b: number): BigNumber {
+    this.ensureAvailable(b, `${b * 8}-bit integer`);
     const data = this.data.slice(this.offset, this.offset + b);
     this.offset += b;
     let n = new BigNumber(0);
@@ -26,6 +39,9 @@ export default class Decoder {
   readInt64(): BigNumber {
     return this.readNum(8);
   }
+  readUint64(): BigNumber {
+    return this.readNum(8);
+  }
   readInt16(): number {
     return Number(this.readNum(2));
   }
@@ -37,9 +53,10 @@ export default class Decoder {
     if (len <= 0) {
       return '';
     }
+    this.ensureAvailable(len, "string");
     const strUint8Array = this.data.slice(this.offset, this.offset + len);
     this.offset += len;
-    return this.uintToString(Array.from(strUint8Array));
+    return decodeUtf8Bytes(strUint8Array);
   }
   // 读取剩余的字节
   readRemaining(): Uint8Array {
@@ -47,23 +64,24 @@ export default class Decoder {
     this.offset = this.data.length;
     return data;
   }
-  uintToString(array: any[]) {
-    const encodedString = String.fromCharCode.apply(null, array);
-    const decodedString = decodeURIComponent(escape(encodedString));
-    return decodedString;
+  readBytes(length: number): Uint8Array {
+    this.ensureAvailable(length, "frame body");
+    const data = this.data.slice(this.offset, this.offset + length);
+    this.offset += length;
+    return data;
   }
   readVariableLength(): number {
     let multiplier = 0;
     let rLength = Number(0);
-    while (multiplier < 27) {
+    while (multiplier < 28) {
       const b = this.readByte();
       /* tslint:disable */
       rLength = rLength | ((b & 127) << multiplier);
       if ((b & 128) == 0) {
-        break;
+        return rLength;
       }
       multiplier += 7;
     }
-    return rLength;
+    throw new Error("WKProto malformed remaining length");
   }
 }

@@ -3,6 +3,7 @@ import WKSDK from './index';
 import { Setting } from './proto';
 import { Channel, Conversation, decodePayload, Message, MessageStatus } from './model';
 import { ContentResponse, decimal, MessageEditingOptions, MessageUpdateError } from './message_updates';
+import { normalizeMessageSeq } from './messageSeq';
 
 export interface MessageEditingHTTPResponse {
   status: number;
@@ -43,7 +44,7 @@ function identity(row: any): string {
 export function messageFromHTTP(row: any, channel?: Channel): Message {
   const message = new Message();
   message.messageID = identity(row);
-  message.messageSeq = integer(row.message_seq);
+  message.messageSeq = normalizeMessageSeq(row.message_seq);
   if (
     channel &&
     row.channel_id !== undefined &&
@@ -144,7 +145,7 @@ export function installMessageEditing(sdk: WKSDK, options: MessageEditingHTTPOpt
       contentEpoch: response.contentEpoch,
       data: {
         messageID: identity(ack),
-        messageSeq: integer(ack.message_seq),
+        messageSeq: normalizeMessageSeq(ack.message_seq),
         version: decimal(ack.version),
         updatedAtMs: integer(ack.updated_at_ms),
       },

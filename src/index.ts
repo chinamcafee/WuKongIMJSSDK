@@ -17,16 +17,15 @@ import {
   MessageSignalContent,
   MessageText,
   SystemContent,
-  SubscribeOption,
-  SubscribeListener,
-  UnsubscribeListener,
   MessageImage,
+  setDefaultContentManager,
 } from './model';
 import { ReminderManager } from './reminder_manager';
 import { WKConfig } from './config';
 import { ReceiptManager } from './receipt_manager';
 import { WKEventManager } from './event_manager';
 import { MessageUpdateManager } from './message_updates';
+import Proto from './proto';
 
 export default class WKSDK {
   config!: WKConfig;
@@ -43,10 +42,20 @@ export default class WKSDK {
   messageUpdateManager!: MessageUpdateManager;
   private static instance: WKSDK;
 
+  /**
+   * Every Link-U runtime owns an isolated SDK graph: account A and an
+   * ambassador account must never share sockets, keys or conversation state.
+   * `shared()` stays as the compatibility entry for single-account callers.
+   */
+  public static create() {
+    const sdk = new WKSDK();
+    sdk.init();
+    return sdk;
+  }
+
   public static shared() {
     if (!this.instance) {
-      this.instance = new WKSDK();
-      this.instance.init();
+      this.instance = WKSDK.create();
     }
     return this.instance;
   }
@@ -54,15 +63,17 @@ export default class WKSDK {
   private init() {
     this.config = new WKConfig();
     this.taskManager = new TaskManager();
-    this.messageContentManager = MessageContentManager.shared();
-    this.connectManager = ConnectManager.shared();
-    this.chatManager = ChatManager.shared();
-    this.channelManager = ChannelManager.shared();
-    this.conversationManager = ConversationManager.shared();
-    this.securityManager = SecurityManager.shared();
-    this.reminderManager = ReminderManager.shared();
-    this.receiptManager = ReceiptManager.shared(this.config.receiptFlushInterval);
-    this.eventManager = WKEventManager.shared();
+    this.messageContentManager = new MessageContentManager();
+    setDefaultContentManager(this.messageContentManager);
+    this.securityManager = new SecurityManager();
+    this.config.proto = new Proto(this.securityManager);
+    this.connectManager = new ConnectManager(this);
+    this.channelManager = new ChannelManager(this);
+    this.chatManager = new ChatManager(this);
+    this.conversationManager = new ConversationManager(this);
+    this.reminderManager = new ReminderManager(this);
+    this.receiptManager = new ReceiptManager(this, this.config.receiptFlushInterval);
+    this.eventManager = new WKEventManager();
     this.messageUpdateManager = new MessageUpdateManager(this);
 
     this.registerFactor((contentType: number): MessageContent | undefined => {
@@ -106,13 +117,11 @@ export default class WKSDK {
   disconnect() {
     this.connectManager.disconnect();
   }
-  // 订阅频道
-  onSubscribe(channel: Channel | string, listener: SubscribeListener, ...opts: SubscribeOption[]) {
-    this.channelManager.onSubscribe(channel, listener, ...opts);
-  }
-  // 取消订阅
-  onUnsubscribe(channel: Channel | string, listener?: UnsubscribeListener) {
-    this.channelManager.onUnsubscribe(channel, listener);
+
+  destroy() {
+    this.connectManager.destroy();
+    this.chatManager.destroy();
+    this.receiptManager.destroy();
   }
 
   newMessageText(text: string) {
@@ -150,11 +159,18 @@ export * from './chat_manager';
 export * from './task';
 export * from './channel_manager';
 export * from './provider';
-export * from './event_manager';
 export * from './config';
+export * from './messageSeq';
+export * from './reconnect_policy';
+export * from './event_manager';
 export * from './message_updates';
 export * from './message_editing_http';
+export * from './version';
 
-// const self = WKSDK.shared();
-// window['wksdk'] = self;  /* tslint:disable-line */ // 这样普通的JS就可以通过window.wksdk获取到app对象
-// export default self;
+// Wire-level building blocks. They stay exported because transport-level
+// integrations and the contract test-suite need to build and inspect WKProto
+// frames directly; higher level code should keep using WKSDK instead.
+export { default as Proto } from './proto';
+export { default as Encoder } from './encoder';
+export { default as Decoder } from './decoder';
+export { SecurityManager } from './security';

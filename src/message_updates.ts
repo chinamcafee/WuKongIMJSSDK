@@ -1,6 +1,14 @@
 import { Buffer } from 'buffer';
 import WKSDK from './index';
 import { Channel, Conversation, decodePayload, Message, MessageContent, PullMode, SyncOptions } from './model';
+import {
+  compareMessageSeq,
+  incrementMessageSeq,
+  MESSAGE_SEQ_MAX,
+  MESSAGE_SEQ_ZERO,
+  MessageSeq,
+  normalizeMessageSeq,
+} from './messageSeq';
 import { ConnectStatus } from './connect_manager';
 import { ConversationAction } from './conversation_manager';
 import { EventPacket } from './proto';
@@ -34,7 +42,7 @@ export interface UpdateMessageRequest {
 }
 export interface UpdateMessageResult {
   messageID: string;
-  messageSeq: number;
+  messageSeq: MessageSeq;
   version: string;
   updatedAtMs: number;
 }
@@ -65,6 +73,27 @@ export function decimal(value: string): string {
     throw new MessageUpdateError('invalid_response', 'Expected a uint64 decimal string');
   }
   return value;
+}
+/** Update-sync requires a trusted epoch; plain history pages do not carry one. */
+export function asContentResponse<T>(value: unknown): ContentResponse<T> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const candidate = value as any;
+  if (typeof candidate.contentEpoch !== 'string') {
+    return undefined;
+  }
+  return candidate as ContentResponse<T>;
+}
+
+/** A sequence is usable only when it is a canonical uint64 decimal string. */
+export function isCanonicalSeq(value: unknown): value is MessageSeq {
+  try {
+    normalizeMessageSeq(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 export function compareDecimal(a: string, b: string): number {
   decimal(a);
@@ -381,12 +410,13 @@ export class MessageUpdateManager {
       state,
     );
     this.guard(generation, state);
-    if (Array.isArray(result)) {
+    const page = asContentResponse<Message[]>(result);
+    if (!page) {
       throw new MessageUpdateError('content_epoch_missing');
     }
-    this.validateMessages(result.data, channel);
-    this.acceptEpoch(result.contentEpoch);
-    return this.mergePage(result.data, result.contentEpoch, true);
+    this.validateMessages(page.data, channel);
+    this.acceptEpoch(page.contentEpoch);
+    return this.mergePage(page.data, page.contentEpoch, true);
   }
 
   private async bootstrap(
@@ -408,15 +438,16 @@ export class MessageUpdateManager {
         state,
       );
       this.guard(generation, state);
-      if (Array.isArray(result)) {
+      const page = asContentResponse<Message[]>(result);
+      if (!page) {
         throw new MessageUpdateError('content_epoch_missing');
       }
-      this.validateMessages(result.data, state.channel);
-      this.acceptEpoch(result.contentEpoch);
-      if (result.contentEpoch !== head.contentEpoch) {
+      this.validateMessages(page.data, state.channel);
+      this.acceptEpoch(page.contentEpoch);
+      if (page.contentEpoch !== head.contentEpoch) {
         continue;
       }
-      const messages = this.mergePage(result.data, result.contentEpoch, true, false);
+      const messages = this.mergePage(page.data, page.contentEpoch, true, false);
       state.cursor = head.data.nextUpdateCursor;
       this.notify(messages);
       return messages;
@@ -529,8 +560,7 @@ export class MessageUpdateManager {
       if (
         !m.channel ||
         (channel && !channel.isEqual(m.channel)) ||
-        !Number.isSafeInteger(m.messageSeq) ||
-        m.messageSeq < 0 ||
+        !isCanonicalSeq(m.messageSeq) ||
         !m.content
       ) {
         throw new MessageUpdateError('invalid_response');
@@ -648,7 +678,7 @@ export class MessageUpdateManager {
           previous?.lastMessage &&
           (previous.lastMessage.contentEpoch === result.contentEpoch ||
             previous.lastMessage.contentEpoch === undefined) &&
-          (!c.lastMessage || previous.lastMessage.messageSeq > c.lastMessage.messageSeq)
+          (!c.lastMessage || compareMessageSeq(previous.lastMessage.messageSeq, c.lastMessage.messageSeq) > 0)
         ) {
           return previous;
         }
@@ -716,7 +746,10 @@ export class MessageUpdateManager {
           // Up includes the starting sequence; Down interprets the ending bound in reverse.
           const opts = Object.assign(new SyncOptions(), {
             startMessageSeq: message.messageSeq,
-            endMessageSeq: message.messageSeq < Number.MAX_SAFE_INTEGER ? message.messageSeq + 1 : 0,
+            endMessageSeq:
+              compareMessageSeq(message.messageSeq, MESSAGE_SEQ_MAX) === 0
+                ? MESSAGE_SEQ_ZERO
+                : incrementMessageSeq(message.messageSeq),
             pullMode: PullMode.Up,
             limit: 1,
           });
@@ -767,7 +800,7 @@ export class MessageUpdateManager {
       const ack = response.data;
       if (
         ack.messageID !== request.messageID ||
-        ack.messageSeq !== message.messageSeq ||
+        normalizeMessageSeq(ack.messageSeq) !== message.messageSeq ||
         compareDecimal(ack.version, request.expectedVersion) <= 0
       ) {
         throw new MessageUpdateError('invalid_response');
@@ -777,7 +810,7 @@ export class MessageUpdateManager {
         throw new MessageUpdateError('content_epoch_conflict');
       }
       const edited = Object.assign(new Message(), message, {
-        content: decodePayload(Buffer.from(request.payload, 'base64')),
+        content: decodePayload(Buffer.from(request.payload, 'base64'), this.sdk.messageContentManager),
         contentVersion: ack.version,
         updatedAtMs: ack.updatedAtMs,
       });

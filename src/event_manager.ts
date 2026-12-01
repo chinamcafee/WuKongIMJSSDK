@@ -1,17 +1,16 @@
 import { EventPacket } from './proto';
-import { uint8ArrayToString } from './security';
+import { decodeUtf8Bytes } from './receivedPayload';
+import WKSDK from './index';
 
 export type WKEventListener = (event: WKEvent) => void;
 
 export class WKEventManager {
   // 事件监听
   eventListeners: WKEventListener[] = new Array();
-  private static instance: WKEventManager;
+
+  /** Compatibility accessor: events belong to one SDK instance, never a global. */
   public static shared() {
-    if (!this.instance) {
-      this.instance = new WKEventManager();
-    }
-    return this.instance;
+    return WKSDK.shared().eventManager;
   }
 
   // 添加事件监听
@@ -52,9 +51,9 @@ export class WKEvent extends EventPacket {
     this.timestamp = packet.timestamp;
     this.data = packet.data;
 
-    const text = String.fromCharCode.apply(null, Array.from(packet.data));
+    const text = decodeUtf8Bytes(packet.data);
     try {
-      this.dataJson = JSON.parse(decodeURIComponent(escape(text)));
+      this.dataJson = JSON.parse(text);
     } catch (_) {
       this.dataJson = undefined;
     } // Malformed advisory events must not interrupt delivery.
